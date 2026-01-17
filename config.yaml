@@ -3,22 +3,27 @@
 
 # Subreddits to fetch stories from
 # Add or remove subreddits as needed
+# Note: AskReddit is handled specially (uses title + top comments)
 subreddits:
+  - AskReddit
   - AmItheAsshole
+  - confessions
   - TrueOffMyChest
   - tifu
   - relationship_advice
-  - confessions
-  - offmychest
 
 # Story filtering settings
 filtering:
   # Minimum character count for story text
-  min_story_length: 500
+  min_story_length: 300
   # Maximum character count for story text
-  max_story_length: 5000
+  max_story_length: 3000
+  # Minimum upvotes required
+  min_upvotes: 100
   # Whether to include NSFW posts
   allow_nsfw: false
+  # Remove emojis from content (recommended for TTS)
+  remove_emojis: true
   # Posts containing these keywords will be skipped
   banned_keywords:
     - "[removed]"
@@ -26,6 +31,8 @@ filtering:
     - "spam"
     - "advertisement"
     - "promo"
+    - "discord"
+    - "onlyfans"
 
 # Reddit API fetch settings
 reddit:
@@ -57,11 +64,12 @@ video:
 
 # Text-to-Speech settings
 tts:
-  # Provider: "local" (pyttsx3) or "api" (external service)
+  # Provider: "local" (pyttsx3), "elevenlabs", or "api" (generic)
   provider: local
   # Speech rate in words per minute
   speech_rate: 150
-  # Local TTS voice settings (macOS)
+
+  # Local TTS settings (pyttsx3 - uses system voices)
   local:
     # Voice ID (leave empty for system default)
     voice_id: ""
@@ -69,7 +77,19 @@ tts:
     rate: 0
     # Volume (0.0 to 1.0)
     volume: 1.0
-  # API TTS settings (placeholder - configure in .env)
+
+  # ElevenLabs TTS settings (recommended for natural voice)
+  elevenlabs:
+    # Voice ID (see ElevenLabs dashboard for available voices)
+    # Popular voices: "21m00Tcm4TlvDq8ikWAM" (Rachel), "AZnzlk1XvdvUeBnXmlld" (Domi)
+    voice_id: "21m00Tcm4TlvDq8ikWAM"
+    # Model ID
+    model_id: "eleven_monolingual_v1"
+    # Voice settings (0.0 to 1.0)
+    stability: 0.5
+    similarity_boost: 0.75
+
+  # Generic API TTS settings (placeholder - configure in .env)
   api:
     # Will use TTS_API_URL and TTS_API_KEY from environment
     voice: "default"
@@ -80,13 +100,13 @@ rewriter:
   # Provider: "anthropic", "openai", or "dummy"
   provider: anthropic
   # Target word count for rewritten script (for ~30-60 sec video)
-  target_word_count: 200
+  target_word_count: 150
   # Maximum word count
-  max_word_count: 300
+  max_word_count: 250
   # Anthropic model (if using anthropic provider)
   anthropic_model: claude-3-haiku-20240307
   # OpenAI model (if using openai provider)
-  openai_model: gpt-3.5-turbo
+  openai_model: gpt-4o-mini
 
 # Subtitle settings
 subtitles:
@@ -106,6 +126,41 @@ subtitles:
   max_chars_per_line: 35
   # Words per subtitle segment
   words_per_segment: 4
+
+# TikTok upload settings (via browser automation)
+tiktok:
+  # Enable TikTok upload
+  enabled: false
+  # Run browser in headless mode (set to false for initial login)
+  headless: true
+  # Directory for storing browser session data
+  browser_data_dir: browser_data
+  # Path to save/load login cookies
+  cookies_file: data/tiktok_cookies.json
+  # Default hashtags to add to posts
+  default_hashtags:
+    - reddit
+    - storytime
+    - fyp
+    - viral
+    - redditstories
+    - askreddit
+  # Delays for anti-detection (seconds)
+  typing_delay: 0.05
+  action_delay: 1.0
+
+# Scheduler settings (for automated/cron runs)
+scheduler:
+  # Enable scheduler features
+  enabled: false
+  # Number of videos to generate per run
+  posts_per_run: 1
+  # Minimum hours between posts
+  min_hours_between_posts: 4
+  # Maximum posts per day
+  max_posts_per_day: 3
+  # File to track posted content (avoid duplicates)
+  posted_ids_file: data/posted_ids.json
 
 # Logging settings
 logging:

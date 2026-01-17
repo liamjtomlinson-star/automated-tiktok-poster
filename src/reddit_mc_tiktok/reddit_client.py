@@ -174,6 +174,142 @@ class RedditClient:
                 logger.error(f"Error fetching from r/{subreddit_name}: {e}")
                 continue
 
+    def fetch_askreddit_posts(
+        self,
+        sort_mode: Optional[str] = None,
+        time_filter: Optional[str] = None,
+        limit: Optional[int] = None,
+        comments_per_post: int = 3,
+        min_comment_length: int = 100,
+    ) -> Iterator[Story]:
+        """
+        Fetch posts from r/AskReddit with top comments as content.
+
+        For AskReddit, the story content is the question (title) plus
+        the top comment responses, not the post body.
+
+        Args:
+            sort_mode: How to sort posts (hot, new, top, rising).
+            time_filter: Time filter for 'top' sort.
+            limit: Maximum number of posts to fetch.
+            comments_per_post: Number of top comments to include per post.
+            min_comment_length: Minimum character length for comments to include.
+
+        Yields:
+            Story objects with title + top comments as content.
+        """
+        sort_mode = sort_mode or self.config.sort_mode
+        time_filter = time_filter or self.config.time_filter
+        limit = limit or self.config.fetch_limit
+
+        logger.info(
+            f"Fetching AskReddit posts with top comments "
+            f"(sort: {sort_mode}, time: {time_filter})"
+        )
+
+        subreddit = self.reddit.subreddit("AskReddit")
+
+        # Get the appropriate listing based on sort mode
+        if sort_mode == "hot":
+            submissions = subreddit.hot(limit=limit)
+        elif sort_mode == "new":
+            submissions = subreddit.new(limit=limit)
+        elif sort_mode == "rising":
+            submissions = subreddit.rising(limit=limit)
+        elif sort_mode == "controversial":
+            submissions = subreddit.controversial(time_filter=time_filter, limit=limit)
+        else:  # default to "top"
+            submissions = subreddit.top(time_filter=time_filter, limit=limit)
+
+        count = 0
+        for submission in submissions:
+            story = self._askreddit_to_story(
+                submission,
+                comments_per_post=comments_per_post,
+                min_comment_length=min_comment_length,
+            )
+            if story:
+                count += 1
+                yield story
+
+        logger.info(f"Fetched {count} AskReddit posts")
+
+    def _askreddit_to_story(
+        self,
+        submission: Submission,
+        comments_per_post: int = 3,
+        min_comment_length: int = 100,
+    ) -> Optional[Story]:
+        """
+        Convert an AskReddit submission to a Story using title + top comments.
+
+        Args:
+            submission: PRAW Submission object.
+            comments_per_post: Number of top comments to include.
+            min_comment_length: Minimum character length for comments.
+
+        Returns:
+            Story object with title + comments as content.
+        """
+        try:
+            # Replace "MoreComments" objects with actual comments
+            submission.comments.replace_more(limit=0)
+
+            # Get top-level comments, sorted by score
+            top_comments = []
+            for comment in submission.comments:
+                if hasattr(comment, 'body') and comment.body:
+                    # Skip removed/deleted comments
+                    if comment.body.strip().lower() in ["[removed]", "[deleted]"]:
+                        continue
+                    # Skip short comments
+                    if len(comment.body) < min_comment_length:
+                        continue
+                    # Skip AutoModerator
+                    if comment.author and comment.author.name.lower() == "automoderator":
+                        continue
+                    top_comments.append((comment.score, comment.body))
+
+            # Sort by score and take top N
+            top_comments.sort(key=lambda x: x[0], reverse=True)
+            selected_comments = [body for _, body in top_comments[:comments_per_post]]
+
+            if not selected_comments:
+                logger.debug(f"No valid comments for AskReddit post: {submission.id}")
+                return None
+
+            # Build the story text: Question + Answers
+            story_parts = [f"Question: {submission.title}", ""]
+            for i, comment in enumerate(selected_comments, 1):
+                if len(selected_comments) > 1:
+                    story_parts.append(f"Answer {i}:")
+                story_parts.append(comment)
+                story_parts.append("")
+
+            story_text = "\n".join(story_parts).strip()
+
+            # Get author name safely
+            author_name = "[deleted]"
+            if submission.author:
+                author_name = submission.author.name
+
+            return Story(
+                id=submission.id,
+                subreddit="AskReddit",
+                title=submission.title,
+                original_text=story_text,
+                url=f"https://reddit.com{submission.permalink}",
+                author=author_name,
+                score=submission.score,
+                num_comments=submission.num_comments,
+                is_nsfw=submission.over_18,
+                created_utc=submission.created_utc,
+            )
+
+        except Exception as e:
+            logger.error(f"Error processing AskReddit post {submission.id}: {e}")
+            return None
+
     def _submission_to_story(self, submission: Submission) -> Optional[Story]:
         """
         Convert a PRAW Submission to a Story object.

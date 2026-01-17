@@ -39,8 +39,10 @@ class FilteringConfig:
 
     min_story_length: int = 500
     max_story_length: int = 5000
+    min_upvotes: int = 100  # Minimum upvotes to consider
     allow_nsfw: bool = False
     banned_keywords: list[str] = field(default_factory=list)
+    remove_emojis: bool = True  # Strip emojis from content
 
 
 @dataclass
@@ -72,6 +74,12 @@ class TTSConfig:
     api_url: Optional[str] = None
     api_voice: str = "default"
     api_format: str = "wav"
+    # ElevenLabs specific settings
+    elevenlabs_api_key: Optional[str] = None
+    elevenlabs_voice_id: str = "21m00Tcm4TlvDq8ikWAM"  # Rachel voice
+    elevenlabs_model_id: str = "eleven_monolingual_v1"
+    elevenlabs_stability: float = 0.5
+    elevenlabs_similarity_boost: float = 0.75
 
 
 @dataclass
@@ -103,6 +111,40 @@ class SubtitleConfig:
 
 
 @dataclass
+class TikTokConfig:
+    """TikTok upload configuration."""
+
+    enabled: bool = False
+    # Browser automation settings
+    headless: bool = True
+    browser_data_dir: Path = field(default_factory=lambda: Path("browser_data"))
+    # Upload settings
+    default_hashtags: list[str] = field(default_factory=lambda: [
+        "reddit", "storytime", "fyp", "viral", "redditstories"
+    ])
+    # Session persistence
+    cookies_file: Optional[Path] = None
+    # Delays for anti-detection (seconds)
+    typing_delay: float = 0.05
+    action_delay: float = 1.0
+
+
+@dataclass
+class SchedulerConfig:
+    """Scheduler configuration for automated runs."""
+
+    enabled: bool = False
+    # Posts per run
+    posts_per_run: int = 1
+    # Minimum hours between posts
+    min_hours_between_posts: int = 4
+    # Maximum posts per day
+    max_posts_per_day: int = 3
+    # Track posted content to avoid duplicates
+    posted_ids_file: Path = field(default_factory=lambda: Path("data/posted_ids.json"))
+
+
+@dataclass
 class Config:
     """Main configuration container."""
 
@@ -113,6 +155,8 @@ class Config:
     tts: TTSConfig
     rewriter: RewriterConfig
     subtitles: SubtitleConfig
+    tiktok: TikTokConfig = field(default_factory=TikTokConfig)
+    scheduler: SchedulerConfig = field(default_factory=SchedulerConfig)
     log_level: str = "INFO"
     log_file: Optional[str] = None
 
@@ -182,8 +226,10 @@ def load_config(config_path: Optional[Path] = None) -> Config:
     filtering_config = FilteringConfig(
         min_story_length=filter_yaml.get("min_story_length", 500),
         max_story_length=filter_yaml.get("max_story_length", 5000),
+        min_upvotes=filter_yaml.get("min_upvotes", 100),
         allow_nsfw=filter_yaml.get("allow_nsfw", False),
         banned_keywords=filter_yaml.get("banned_keywords", []),
+        remove_emojis=filter_yaml.get("remove_emojis", True),
     )
 
     # Build video config
@@ -205,6 +251,7 @@ def load_config(config_path: Optional[Path] = None) -> Config:
     tts_yaml = yaml_config.get("tts", {})
     local_tts = tts_yaml.get("local", {})
     api_tts = tts_yaml.get("api", {})
+    elevenlabs_tts = tts_yaml.get("elevenlabs", {})
     tts_config = TTSConfig(
         provider=tts_yaml.get("provider", "local"),
         speech_rate=tts_yaml.get("speech_rate", 150),
@@ -215,6 +262,11 @@ def load_config(config_path: Optional[Path] = None) -> Config:
         api_url=os.getenv("TTS_API_URL"),
         api_voice=api_tts.get("voice", "default"),
         api_format=api_tts.get("format", "wav"),
+        elevenlabs_api_key=os.getenv("ELEVENLABS_API_KEY"),
+        elevenlabs_voice_id=elevenlabs_tts.get("voice_id", "21m00Tcm4TlvDq8ikWAM"),
+        elevenlabs_model_id=elevenlabs_tts.get("model_id", "eleven_monolingual_v1"),
+        elevenlabs_stability=elevenlabs_tts.get("stability", 0.5),
+        elevenlabs_similarity_boost=elevenlabs_tts.get("similarity_boost", 0.75),
     )
 
     # Build rewriter config
@@ -246,6 +298,30 @@ def load_config(config_path: Optional[Path] = None) -> Config:
     # Logging config
     logging_yaml = yaml_config.get("logging", {})
 
+    # Build TikTok config
+    tiktok_yaml = yaml_config.get("tiktok", {})
+    tiktok_config = TikTokConfig(
+        enabled=tiktok_yaml.get("enabled", False),
+        headless=tiktok_yaml.get("headless", True),
+        browser_data_dir=Path(tiktok_yaml.get("browser_data_dir", "browser_data")),
+        default_hashtags=tiktok_yaml.get("default_hashtags", [
+            "reddit", "storytime", "fyp", "viral", "redditstories"
+        ]),
+        cookies_file=Path(tiktok_yaml["cookies_file"]) if tiktok_yaml.get("cookies_file") else None,
+        typing_delay=tiktok_yaml.get("typing_delay", 0.05),
+        action_delay=tiktok_yaml.get("action_delay", 1.0),
+    )
+
+    # Build scheduler config
+    scheduler_yaml = yaml_config.get("scheduler", {})
+    scheduler_config = SchedulerConfig(
+        enabled=scheduler_yaml.get("enabled", False),
+        posts_per_run=scheduler_yaml.get("posts_per_run", 1),
+        min_hours_between_posts=scheduler_yaml.get("min_hours_between_posts", 4),
+        max_posts_per_day=scheduler_yaml.get("max_posts_per_day", 3),
+        posted_ids_file=Path(scheduler_yaml.get("posted_ids_file", "data/posted_ids.json")),
+    )
+
     # Build main config
     config = Config(
         subreddits=yaml_config.get("subreddits", ["AmItheAsshole"]),
@@ -255,6 +331,8 @@ def load_config(config_path: Optional[Path] = None) -> Config:
         tts=tts_config,
         rewriter=rewriter_config,
         subtitles=subtitle_config,
+        tiktok=tiktok_config,
+        scheduler=scheduler_config,
         log_level=logging_yaml.get("level", "INFO"),
         log_file=logging_yaml.get("file", ""),
     )

@@ -27,7 +27,7 @@ echo "Python version: $PYTHON_VERSION"
 if ! command -v ffmpeg &> /dev/null; then
     echo ""
     echo "Warning: ffmpeg is not installed."
-    echo "Install with: brew install ffmpeg"
+    echo "Install with: brew install ffmpeg (macOS) or apt install ffmpeg (Linux)"
     echo ""
 fi
 
@@ -60,6 +60,12 @@ echo ""
 echo "Installing package in development mode..."
 pip install -e .
 
+# Install Playwright browsers (for TikTok upload)
+echo ""
+echo "Installing Playwright browsers..."
+playwright install chromium
+echo "Playwright browsers installed."
+
 # Create .env from example if it doesn't exist
 if [ ! -f ".env" ] && [ -f ".env.example" ]; then
     echo ""
@@ -68,10 +74,11 @@ if [ ! -f ".env" ] && [ -f ".env.example" ]; then
     echo "Please edit .env and add your API credentials."
 fi
 
-# Create output directories
+# Create output and data directories
 echo ""
-echo "Creating output directories..."
+echo "Creating directories..."
 mkdir -p output/audio output/video output/scripts output/subtitles
+mkdir -p data browser_data logs
 
 echo ""
 echo "========================================"
@@ -83,4 +90,8 @@ echo "  2. Edit config.yaml to customize settings"
 echo "  3. Add your background video to assets/minecraft_parkour.mp4"
 echo "  4. Run: source venv/bin/activate"
 echo "  5. Run: python -m reddit_mc_tiktok --help"
+echo ""
+echo "For TikTok uploads:"
+echo "  - Run: python -m reddit_mc_tiktok tiktok-login"
+echo "  - Then enable TikTok upload in config.yaml"
 echo ""

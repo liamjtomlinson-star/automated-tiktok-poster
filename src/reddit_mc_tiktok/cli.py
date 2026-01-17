@@ -436,6 +436,289 @@ def list_voices(ctx: click.Context):
         click.echo("  Voice listing not available for API provider")
 
 
+@cli.command("run")
+@click.option(
+    "--subreddit",
+    "-s",
+    multiple=True,
+    help="Subreddit(s) to fetch from (can be specified multiple times)",
+)
+@click.option(
+    "--limit",
+    "-l",
+    type=int,
+    default=1,
+    help="Number of videos to generate",
+)
+@click.option(
+    "--upload/--no-upload",
+    default=False,
+    help="Upload videos to TikTok after generation",
+)
+@click.pass_context
+def run_pipeline(ctx: click.Context, subreddit: tuple, limit: int, upload: bool):
+    """
+    Run the complete pipeline: fetch, rewrite, generate, and optionally upload.
+
+    This is the main command for generating videos. It handles the entire
+    workflow from Reddit to final TikTok video.
+    """
+    from reddit_mc_tiktok.pipeline import Pipeline
+
+    config: Config = ctx.obj["config"]
+
+    subreddits = list(subreddit) if subreddit else None
+
+    click.echo("Starting video generation pipeline...")
+    click.echo(f"  - Subreddits: {subreddits or config.subreddits}")
+    click.echo(f"  - Videos to generate: {limit}")
+    click.echo(f"  - Upload to TikTok: {upload}")
+    click.echo()
+
+    pipeline = Pipeline(config)
+    result = pipeline.run(subreddits=subreddits, limit=limit, upload=upload)
+
+    click.echo()
+    click.echo("=" * 50)
+    click.echo(result.summary())
+
+    if result.generated_videos:
+        click.echo("\nGenerated videos:")
+        for video in result.generated_videos:
+            click.echo(f"  - {video.video_path}")
+
+    if result.uploaded_video_urls:
+        click.echo("\nUploaded videos:")
+        for url in result.uploaded_video_urls:
+            click.echo(f"  - {url}")
+
+    if result.errors:
+        click.echo("\nErrors:", err=True)
+        for error in result.errors:
+            click.echo(f"  - {error}", err=True)
+
+
+@cli.command("scheduled")
+@click.option(
+    "--force",
+    "-f",
+    is_flag=True,
+    help="Ignore rate limits and post anyway",
+)
+@click.option(
+    "--no-upload",
+    is_flag=True,
+    help="Generate videos without uploading to TikTok",
+)
+@click.pass_context
+def run_scheduled(ctx: click.Context, force: bool, no_upload: bool):
+    """
+    Run the pipeline with scheduling constraints.
+
+    Designed for cron jobs. Respects rate limits (posts per day, minimum
+    time between posts) and tracks posted content to avoid duplicates.
+    """
+    from reddit_mc_tiktok.scheduler import Scheduler
+
+    config: Config = ctx.obj["config"]
+
+    if not config.scheduler.enabled and not force:
+        click.echo("Scheduler is disabled in config. Use --force to run anyway.")
+        sys.exit(0)
+
+    click.echo("Running scheduled pipeline...")
+
+    scheduler = Scheduler(config)
+
+    # Check if we can post
+    if not force:
+        can_post, reason = scheduler.can_post()
+        if not can_post:
+            click.echo(f"Skipping: {reason}")
+            sys.exit(0)
+
+    result = scheduler.run(force=force, upload=not no_upload)
+
+    if result is None:
+        click.echo("Run skipped due to rate limits")
+        sys.exit(0)
+
+    click.echo()
+    click.echo("=" * 50)
+    click.echo(result.summary())
+
+
+@cli.command("tiktok-login")
+@click.pass_context
+def tiktok_login(ctx: click.Context):
+    """
+    Perform interactive TikTok login for browser automation.
+
+    Opens a browser window for manual login. After successful login,
+    the session is saved for future automated uploads.
+
+    Run this once before enabling automated TikTok uploads.
+    """
+    import asyncio
+    from reddit_mc_tiktok.tiktok import TikTokUploader
+
+    config: Config = ctx.obj["config"]
+
+    click.echo("Starting TikTok login process...")
+    click.echo("A browser window will open. Please log in to your TikTok account.")
+    click.echo()
+
+    async def do_login():
+        # Force non-headless for manual login
+        config.tiktok.headless = False
+
+        uploader = TikTokUploader(config.tiktok)
+        await uploader.initialize()
+
+        if await uploader.is_logged_in():
+            click.echo("Already logged in!")
+            await uploader.close()
+            return True
+
+        click.echo("Waiting for you to log in (5 minutes timeout)...")
+        success = await uploader.wait_for_manual_login(timeout=300)
+        await uploader.close()
+
+        return success
+
+    try:
+        success = asyncio.run(do_login())
+
+        if success:
+            click.echo("\nLogin successful! Session saved.")
+            click.echo("You can now enable TikTok upload in config.yaml")
+        else:
+            click.echo("\nLogin failed or timed out.", err=True)
+            sys.exit(1)
+
+    except Exception as e:
+        click.echo(f"\nError during login: {e}", err=True)
+        sys.exit(1)
+
+
+@cli.command("tiktok-upload")
+@click.argument("video_path", type=click.Path(exists=True, path_type=Path))
+@click.option(
+    "--caption",
+    "-c",
+    default="Story time! What would you do?",
+    help="Video caption",
+)
+@click.option(
+    "--hashtags",
+    "-h",
+    multiple=True,
+    help="Hashtags to add (without #)",
+)
+@click.pass_context
+def tiktok_upload(ctx: click.Context, video_path: Path, caption: str, hashtags: tuple):
+    """
+    Upload a video file to TikTok.
+
+    Manually upload a video file without going through the full pipeline.
+    Useful for uploading videos that were generated previously.
+    """
+    import asyncio
+    from reddit_mc_tiktok.tiktok import TikTokUploader
+
+    config: Config = ctx.obj["config"]
+
+    hashtag_list = list(hashtags) if hashtags else config.tiktok.default_hashtags
+
+    click.echo(f"Uploading video: {video_path}")
+    click.echo(f"Caption: {caption}")
+    click.echo(f"Hashtags: {' '.join(f'#{h}' for h in hashtag_list)}")
+
+    async def do_upload():
+        uploader = TikTokUploader(config.tiktok)
+        await uploader.initialize()
+
+        if not await uploader.is_logged_in():
+            click.echo("Not logged in! Run 'tiktok-login' first.", err=True)
+            await uploader.close()
+            return None
+
+        result = await uploader.upload_video(video_path, caption, hashtag_list)
+        await uploader.close()
+        return result
+
+    try:
+        result = asyncio.run(do_upload())
+
+        if result is None:
+            sys.exit(1)
+
+        if result.success:
+            click.echo("\nUpload successful!")
+            if result.video_url:
+                click.echo(f"Video URL: {result.video_url}")
+        else:
+            click.echo(f"\nUpload failed: {result.error_message}", err=True)
+            sys.exit(1)
+
+    except Exception as e:
+        click.echo(f"\nError during upload: {e}", err=True)
+        sys.exit(1)
+
+
+@cli.command("askreddit")
+@click.option(
+    "--limit",
+    "-l",
+    type=int,
+    default=5,
+    help="Number of posts to fetch",
+)
+@click.option(
+    "--sort",
+    type=click.Choice(["hot", "new", "top", "rising"]),
+    default="top",
+    help="Sort mode for fetching posts",
+)
+@click.option(
+    "--time",
+    type=click.Choice(["hour", "day", "week", "month", "year", "all"]),
+    default="week",
+    help="Time filter for 'top' sort",
+)
+@click.pass_context
+def fetch_askreddit(ctx: click.Context, limit: int, sort: str, time: str):
+    """
+    Fetch and display AskReddit posts with top comments.
+
+    Shows how AskReddit posts are processed (title + top comments combined).
+    Useful for testing and previewing content before generating videos.
+    """
+    config: Config = ctx.obj["config"]
+
+    click.echo(f"Fetching {limit} AskReddit posts...")
+    click.echo()
+
+    reddit_client = create_reddit_client(config)
+    stories = reddit_client.fetch_askreddit_posts(
+        sort_mode=sort,
+        time_filter=time,
+        limit=limit,
+    )
+
+    for i, story in enumerate(stories, 1):
+        click.echo(f"[{i}] {story.title}")
+        click.echo(f"    Score: {story.score}, Comments: {story.num_comments}")
+        click.echo(f"    Content length: {story.char_count} chars")
+        click.echo("-" * 60)
+        preview = story.original_text[:300]
+        if len(story.original_text) > 300:
+            preview += "..."
+        click.echo(preview)
+        click.echo("=" * 60)
+        click.echo()
+
+
 def main():
     """Entry point for the CLI."""
     cli(obj={})
